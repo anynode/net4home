@@ -22,13 +22,16 @@ Kp, Ki, Ta und die Ansteuerung des Heiz- oder Kühlaktors laufen im UP-TLH. Home
 
 Am Modul, zum Beispiel `MI0264`:
 
-| Entität | Bedeutung |
-|---|---|
-| `climate.<modul>` | Aktueller Sollwert und Modus. Der Modus fasst die beiden Regler zusammen. |
-| `number.<modul>_tagwert` | Tagwert, verstellbar. |
-| `number.<modul>_nachtwert` | Nachtwert, verstellbar. |
+| Entität | Wo | Bedeutung |
+|---|---|---|
+| `climate.<modul>` | Gerät | Aktueller Sollwert, Ist-Temperatur, Luftfeuchte und Modus. Der Modus fasst die beiden Regler zusammen. |
+| `sensor.<modul>_temperatur` | Gerät | Gemessene Temperatur. Dieselbe Zahl steht an der Climate-Entität. |
+| `sensor.<modul>_luftfeuchte` | Gerät | Gemessene Luftfeuchte. Dieselbe Zahl steht an der Climate-Entität. |
+| `sensor.<modul>_helligkeit` | Gerät | Gemessene Helligkeit. |
+| `number.<modul>_tagwert` | Konfiguration | Tagwert, verstellbar. |
+| `number.<modul>_nachtwert` | Konfiguration | Nachtwert, verstellbar. |
 
-Die Entitäts-ID kann den Bereich enthalten, zum Beispiel `number.oliver_mi0264_tagwert`. Auf dem Gerät heißen die Entitäten **Tagwert** und **Nachtwert**.
+Die Entitäts-ID kann den Bereich enthalten, zum Beispiel `number.oliver_mi0264_tagwert`. Auf dem Gerät heißen die Entitäten **Tagwert** und **Nachtwert** und liegen unter der Konfiguration, nicht in der normalen Entitätsliste.
 
 An der Climate-Entität stehen zusätzlich die Attribute `heat_active` und `cool_active`. Sie entsprechen den beiden Häkchen im Konfigurator.
 
@@ -39,7 +42,7 @@ An der Climate-Entität stehen zusätzlich die Attribute `heat_active` und `cool
 | heat_cool | an | an |
 | off | aus | aus |
 
-Die Messwerte hängen als eigene Geräte unter dem Modul. Ab Benutzer-Software 1.17 liegen sie fest hinter der Basisadresse:
+Die Messwerte Temperatur, Helligkeit und Luftfeuchte sind Entitäten des Moduls, keine eigenen Geräte. Ab Benutzer-Software 1.17 liegen sie fest hinter der Basisadresse:
 
 | Messwert | Objekt ab Software 1.17 |
 |---|---|
@@ -53,7 +56,7 @@ Bei `MI0264` (Software 4.04/1.22) ist die Basisadresse 26401, die Messwerte lieg
 
 Das Sendeintervall stellt der Konfigurator ein, bei `MI0264` 5 Minuten.
 
-Dazu gibt es die Sensoren **Presetday**, **Presetnight** und **Targettemp**. Sie zeigen Tagwert, Nachtwert und den aktuellen Sollwert nur an. Verstellen lassen sie sich nicht. Dieselben Werte stehen an **Tagwert**, **Nachtwert** und der Climate-Entität.
+Sollwert, Tagwert und Nachtwert gibt es nicht noch einmal als Sensor. Der aktuelle Sollwert wird an der Climate-Entität geändert. Tagwert und Nachtwert werden in der Konfiguration des Geräts geändert.
 
 ## Aktuellen Sollwert ändern
 
@@ -70,8 +73,8 @@ Zulässig sind 5 bis 30 °C in Schritten von 0,5 °C. Der Modus schaltet die Reg
 
 ## Tagwert und Nachtwert ändern
 
-1. Am selben Gerät die Entität **Tagwert** oder **Nachtwert** öffnen.
-2. Die Temperatur eintragen.
+1. Am Gerät die Konfiguration öffnen.
+2. **Tagwert** oder **Nachtwert** eintragen.
 
 Zulässig sind 0 bis 40 °C in Schritten von 0,1 °C. 0 °C ist ein gültiger Tagwert und bedeutet, dass diese Vorgabe ungenutzt ist.
 

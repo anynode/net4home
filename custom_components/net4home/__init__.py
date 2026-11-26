@@ -12,6 +12,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .models import Net4HomeDevice
+from .tlh_layout import is_thermostat_measured_sensor
 from .const import (
     DOMAIN,
     CONF_AUTO_DISCOVERY,
@@ -143,6 +144,11 @@ def _load_stored_devices(hass: HomeAssistant, entry: ConfigEntry, api: Net4HomeA
         for device, sw_version, hw_version in loaded_devices:
             if bool(device.via_device) == parents:
                 continue
+            parent = api.devices.get((device.via_device or "").upper())
+            if is_thermostat_measured_sensor(
+                device.name, getattr(parent, "model", None)
+            ):
+                continue
             ensure_registry_device(
                 hass,
                 entry,
@@ -241,6 +247,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: config_entries.ConfigEnt
                 await api.async_load_bell_modules()
             else:
                 _LOGGER.info("Module info read on startup is off")
+            await api.async_reread_thermostats_missing_base()
             await api.async_ensure_tlh_measured_sensors()
             await api.async_refresh_legacy_tlh_sensors()
             await api.async_activate_all_sensors()

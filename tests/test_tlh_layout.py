@@ -98,6 +98,18 @@ class ClimateRegulatorsTest(unittest.TestCase):
         self.assertEqual(tlh_layout.climate_regulators(0x03), (True, True, "heat_cool"))
         self.assertEqual(tlh_layout.climate_regulators(0x00), (False, False, "off"))
 
+    def test_measured_values_belong_to_the_thermostat(self) -> None:
+        self.assertTrue(
+            tlh_layout.is_thermostat_measured_sensor("Temperature Sensor 26404", "UP-TLH")
+        )
+        self.assertTrue(
+            tlh_layout.is_thermostat_measured_sensor("Humidity Sensor 10", "UP-T")
+        )
+        self.assertFalse(
+            tlh_layout.is_thermostat_measured_sensor("Temperature Sensor 26404", "UP-S4")
+        )
+        self.assertFalse(tlh_layout.is_thermostat_measured_sensor("CH1_13501", "UP-TLH"))
+
 
 if __name__ == "__main__":
     unittest.main()

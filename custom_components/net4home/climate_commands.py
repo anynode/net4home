@@ -63,6 +63,7 @@ class ClimateCommands:
             via_device=parent.device_id,
             api=self,
             objadr=sensor_obj,
+            create_registry_device=False,
         )
 
     async def _async_flush_pending_tlh_sensors(self, device) -> None:
@@ -358,6 +359,28 @@ class ClimateCommands:
             sensor_count += 1
             await asyncio.sleep(0.1)
         _LOGGER.info("Requested current values from %s sensors", sensor_count)
+
+    async def async_reread_thermostats_missing_base(self) -> None:
+        """Read module data again when a thermostat has no setpoint address.
+
+        Without that address the current setpoint cannot be read, and firmware
+        from 1.17 cannot place temperature, light and humidity.
+        """
+        for device_id, device in list(self.devices.items()):
+            if (
+                device.device_type != "climate"
+                or device.model not in ("UP-TLH", "UP-T")
+                or not str(device_id).startswith("MI")
+                or (device.objadr and device.objadr > 0)
+            ):
+                continue
+            device.detail_status = "pending"
+            _LOGGER.info(
+                "%s %s has no base address, reading module data again",
+                device.model,
+                device_id,
+            )
+            await self.async_queue_device_for_details(device_id)
 
     async def async_refresh_climate_setpoints(self) -> None:
         """Read the current setpoint and the heat/cool controller flags.

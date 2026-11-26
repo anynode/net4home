@@ -7,6 +7,7 @@ from homeassistant.const import UnitOfTemperature
 
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 from homeassistant.core import callback
 
@@ -22,6 +23,20 @@ _HVAC_MODES = {
     "heat_cool": HVACMode.HEAT_COOL,
     "off": HVACMode.OFF,
 }
+
+
+def _measured_from_children(api: Net4HomeApi, parent: Net4HomeDevice, kind: str):
+    """Latest temperature or humidity stored on a measured-value object."""
+    parent_id = parent.device_id.upper()
+    for child in api.devices.values():
+        if (child.via_device or "").upper() != parent_id:
+            continue
+        if kind not in (child.name or "").lower():
+            continue
+        value = getattr(child, kind, None)
+        if value is not None:
+            return value
+    return getattr(parent, kind, None)
 
 
 def _hvac_mode_from_regulators(heat_active, cool_active):
@@ -69,6 +84,8 @@ class Net4HomeClimate(ClimateEntity):
     """Representation of a net4home climate device."""
 
     _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_name = None
 
     @property
     def available(self) -> bool:
@@ -87,19 +104,13 @@ class Net4HomeClimate(ClimateEntity):
         self.entry = entry
         self.device = device
 
-        self._attr_name = device.name
         self._attr_unique_id = f"{entry.entry_id}_{slugify(device.via_device or 'unknown')}_{slugify(device.device_id)}"
         self._heat_active = getattr(device, "heat_active", None)
         self._cool_active = getattr(device, "cool_active", None)
         self._attr_hvac_mode = _hvac_mode_from_regulators(self._heat_active, self._cool_active)
         self._attr_native_target_temperature = getattr(device, "targettemp", None)
-        self._attr_native_current_temperature = None
-        self._attr_presetday_temperature = (
-            device.presetday if getattr(device, "presetday", None) is not None else 20.0
-        )
-        self._attr_presetnight_temperature = (
-            device.presetnight if getattr(device, "presetnight", None) is not None else 10.0
-        )
+        self._attr_native_current_temperature = _measured_from_children(api, device, "temperature")
+        self._attr_current_humidity = _measured_from_children(api, device, "humidity")
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -115,6 +126,10 @@ class Net4HomeClimate(ClimateEntity):
     async def async_added_to_hass(self):
         """Register update listener when entity is added."""
         listen_connection(self)
+        registry = er.async_get(self.hass)
+        current = registry.async_get(self.entity_id)
+        if current is not None and current.hidden_by is not None:
+            registry.async_update_entity(self.entity_id, hidden_by=None)
         # General updates for climate device
         self.async_on_remove(
             async_dispatcher_connect(
@@ -125,7 +140,7 @@ class Net4HomeClimate(ClimateEntity):
         )
 
         # Listen for temperature updates from linked sensor
-        temp_signal = f"net4home_temperature_update_{self.device.device_id}"
+        temp_signal = f"net4home_temperature_update_{self.device.device_id.upper()}"
         _LOGGER.debug(f"{self.entity_id} listening for sensor temperature updates: {temp_signal}")
         self.async_on_remove(
             async_dispatcher_connect(
@@ -134,11 +149,25 @@ class Net4HomeClimate(ClimateEntity):
                 self._handle_temperature_update,
             )
         )
+        humidity_signal = f"net4home_humidity_update_{self.device.device_id.upper()}"
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                humidity_signal,
+                self._handle_humidity_update,
+            )
+        )
 
     @callback
     def _handle_temperature_update(self, value: float):
         """Handle temperature update from sensor."""
         self._attr_native_current_temperature = value
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_humidity_update(self, value: float):
+        """Handle humidity update from the module sensor."""
+        self._attr_current_humidity = value
         self.async_write_ha_state()
 
     @property
@@ -172,12 +201,8 @@ class Net4HomeClimate(ClimateEntity):
         self._attr_native_current_temperature = data.get(
             "current_temp", self._attr_native_current_temperature
         )
-        self._attr_presetday_temperature = data.get("presetday") if "presetday" in data else (
-            self.device.presetday if getattr(self.device, "presetday", None) is not None else self._attr_presetday_temperature
-        )
-        self._attr_presetnight_temperature = data.get("presetnight") if "presetnight" in data else (
-            self.device.presetnight if getattr(self.device, "presetnight", None) is not None else self._attr_presetnight_temperature
-        )
+        if "humidity" in data and data["humidity"] is not None:
+            self._attr_current_humidity = data["humidity"]
         self.async_write_ha_state()
 
     async def async_set_hvac_mode(self, hvac_mode: str) -> None:

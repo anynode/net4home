@@ -85,7 +85,10 @@
     "removed_after_short": "Retirado Después de Corto",
     "sunrise": "Amanecer",
     "sunset": "Atardecer",
-    "broadcast interval": "Intervalo de Difusión"
+    "broadcast interval": "Intervalo de Difusión",
+    "temperature": "Temperatura",
+    "humidity": "Humedad",
+    "illuminance": "Iluminancia"
   },
   "button": {
     "read_device": "Leer Dispositivo",

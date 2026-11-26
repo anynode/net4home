@@ -246,8 +246,8 @@ class PacketDispatch:
                                     else:    
                                         mode = "normal"
                                     
-                                    # UP-TLH is a module with entities
-                                    if model == "UP-TLH":
+                                    # UP-TLH and UP-T are thermostat modules.
+                                    if model in ("UP-TLH", "UP-T"):
                                         device_type="climate"
                                         # IMPORTANT: objadr will be set later from the 0xF1 packet (D0_RD_MODULSPEC_DATA_ACK)
                                         # Initially set to None so sensors are not created with wrong objadr

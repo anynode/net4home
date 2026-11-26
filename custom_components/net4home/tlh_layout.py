@@ -16,6 +16,11 @@ from typing import Optional
 # swvUSER1=1, swvUSER2=17. Below this, sensor addresses are not fixed.
 TLH_FIXED_SENSOR_MAP_FROM = (1, 17)
 _SENSOR_TYPES = ("temperature", "illuminance", "humidity")
+_MEASURED_SENSOR_PREFIXES = (
+    "temperature sensor",
+    "humidity sensor",
+    "illuminance sensor",
+)
 
 
 def parse_user_software(sw_version: Optional[str]) -> Optional[tuple[int, int]]:
@@ -32,6 +37,17 @@ def parse_user_software(sw_version: Optional[str]) -> Optional[tuple[int, int]]:
         return int(major_text), int(minor_text)
     except ValueError:
         return None
+
+
+def is_thermostat_measured_sensor(name: Optional[str], parent_model: Optional[str]) -> bool:
+    """True for a temperature, light or humidity object of a UP-TLH or UP-T.
+
+    Those values belong on the module itself. They are not separate devices.
+    """
+    if parent_model not in ("UP-TLH", "UP-T"):
+        return False
+    lowered = (name or "").lower()
+    return any(lowered.startswith(prefix) for prefix in _MEASURED_SENSOR_PREFIXES)
 
 
 def climate_regulators(status: int) -> tuple[bool, bool, str]:

@@ -5,6 +5,14 @@ All notable changes to the net4home Home Assistant integration will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.7] - 2026-11-26
+
+### Changed
+- A UP-TLH and a UP-T appear as one climate device: current setpoint, room temperature, humidity and mode.
+- Temperature, humidity and illuminance belong to the module. They are no longer separate devices.
+- Day and night setpoints are adjusted in the device configuration. The read-only copies of setpoint, day and night are removed.
+- A UP-T is recognized as a thermostat when it is discovered. A thermostat without a setpoint address is read again at startup.
+
 ## [1.3.6] - 2026-11-10
 
 ### Changed

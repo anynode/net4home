@@ -85,7 +85,10 @@
     "removed_after_short": "Removed After Short",
     "sunrise": "Sunrise",
     "sunset": "Sunset",
-    "broadcast interval": "Broadcast Interval"
+    "broadcast interval": "Broadcast Interval",
+    "temperature": "Temperature",
+    "humidity": "Humidity",
+    "illuminance": "Illuminance"
   },
   "button": {
     "read_device": "Read Device",

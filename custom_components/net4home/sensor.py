@@ -7,6 +7,8 @@ from homeassistant.const import UnitOfTemperature, PERCENTAGE, LIGHT_LUX, UnitOf
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.core import callback
@@ -21,6 +23,7 @@ from .si_layout import SI_MODEL_CHANNELS
 from .rf_keys import RF_KEY_COUNT
 from .rf_access import RfKeyDirectorySensor, store_key
 from .helpers import parent_device_link
+from .tlh_layout import is_thermostat_measured_sensor
 from .api import Net4HomeApi, Net4HomeDevice
 from .diagnostic_sensor import (
     Net4HomeCoverRunTimeDiagnosticSensor,
@@ -33,17 +36,54 @@ from .diagnostic_sensor import (
 
 _LOGGER = logging.getLogger(__name__)
 
-CLIMATE_SENSOR_TYPES = [
-    ("targettemp", UnitOfTemperature.CELSIUS),
-    ("presetday", UnitOfTemperature.CELSIUS),
-    ("presetnight", UnitOfTemperature.CELSIUS),
-]
+_DUPLICATE_CLIMATE_SENSORS = ("_targettemp", "_presetday", "_presetnight")
 
 HS_TIME_SENSOR_TYPES = [
     ("broadcast interval", None),  # Text string (e.g. "1 Minute", "5 Minuten")
     ("sunrise", None),  # Time string (HH:MM)
     ("sunset", None),  # Time string (HH:MM)
 ]
+
+def _remove_duplicate_climate_sensors(hass, entry) -> None:
+    """Drop the read-only copies of setpoint, day value and night value.
+
+    The climate entity and the two configuration numbers already show them.
+    """
+    registry = er.async_get(hass)
+    for entity in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
+        unique_id = entity.unique_id or ""
+        if entity.domain != "sensor" or not unique_id.endswith(_DUPLICATE_CLIMATE_SENSORS):
+            continue
+        registry.async_remove(entity.entity_id)
+        _LOGGER.info("Removed duplicate climate sensor %s", entity.entity_id)
+
+
+def release_empty_thermostat_sensor_devices(hass, entry, api) -> None:
+    """Remove device entries left over from measured values that now sit on the module."""
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    for device in list(api.devices.values()):
+        if device.device_type != "sensor" or not str(device.device_id).upper().startswith("OBJ"):
+            continue
+        parent = api.devices.get((device.via_device or "").upper())
+        if not is_thermostat_measured_sensor(device.name, getattr(parent, "model", None)):
+            continue
+        registry_device = dev_reg.async_get_device_by_identifier(
+            (DOMAIN, device.device_id.upper()), entry.entry_id
+        )
+        if registry_device is None:
+            continue
+        if er.async_entries_for_device(
+            ent_reg, registry_device.id, include_disabled_entities=True
+        ):
+            continue
+        dev_reg.async_remove_device(registry_device.id)
+        _LOGGER.info(
+            "Removed separate sensor device %s of %s",
+            device.device_id,
+            getattr(parent, "device_id", ""),
+        )
+
 
 def _actor_diagnostic_entities(entry, api, device):
     """Diagnostic sensors that belong to the sensor platform, not the actor platform."""
@@ -88,14 +128,8 @@ async def async_setup_entry(hass, entry, async_add_entities: Callable):
     diagnostic_entities = []
     _LOGGER.info(f"[Sensor] Setup called with {len(api.devices)} devices in API")
     _LOGGER.debug(f"Listening for new devices with key: net4home_new_device_{entry.entry_id}")
+    _remove_duplicate_climate_sensors(hass, entry)
 
-    # Climate device sensors
-    climate_devices = [d for d in api.devices.values() if d.device_type == "climate"]
-    _LOGGER.info(f"[Sensor] Found {len(climate_devices)} climate devices")
-    for device in climate_devices:
-        for sensor_key, unit in CLIMATE_SENSOR_TYPES:
-            entities.append(Net4HomeSensor(api, entry, device, sensor_key, unit))
-    
     # HS-Time device sensors (direkt am MI-Device, wie bei UP-TLH)
     hs_time_devices = [d for d in api.devices.values() if d.device_type == "sensor" and d.model == "HS-Time"]
     _LOGGER.info(f"[Sensor] Found {len(hs_time_devices)} HS-Time devices")
@@ -190,7 +224,8 @@ async def async_setup_entry(hass, entry, async_add_entities: Callable):
     if rf_store is not None:
         entities.append(RfKeyDirectorySensor(entry.entry_id, rf_store))
 
-    async_add_entities(entities + diagnostic_entities, True)  
+    async_add_entities(entities + diagnostic_entities, True)
+    release_empty_thermostat_sensor_devices(hass, entry, api)  
 
     async def async_new_device(device: Net4HomeDevice):
         """Handle new device discovery."""
@@ -198,13 +233,7 @@ async def async_setup_entry(hass, entry, async_add_entities: Callable):
         fresh = _take_bell(device) + _take_alarm(device) + _take_si(device)
         if fresh:
             async_add_entities(fresh)
-        if device.device_type == "climate":
-            sensors = [
-                Net4HomeSensor(api, entry, device, key, unit)
-                for key, unit in CLIMATE_SENSOR_TYPES
-            ]
-            async_add_entities(sensors)
-        elif device.device_type == "sensor" and device.model == "HS-Time":
+        if device.device_type == "sensor" and device.model == "HS-Time":
             # HS-Time devices: Create all sensors directly on the MI device (like UP-TLH)
             sensors = [
                 Net4HomeSensor(api, entry, device, key, unit)
@@ -232,6 +261,7 @@ async def async_setup_entry(hass, entry, async_add_entities: Callable):
             sensor_key, unit = sensor_info
             _LOGGER.debug(f"Creating sensor: {sensor_key} for {device.device_id}")
             async_add_entities([Net4HomeSensor(api, entry, device, sensor_key, unit)])
+            release_empty_thermostat_sensor_devices(hass, entry, api)
         elif device.device_type == "rf_reader" and device.device_id.startswith("MI") and not device.via_device:
             # Only create sensor entities for MI devices, not OBJ child devices
             # IMPORTANT: Devices with via_device are OBJ devices, even if device_id starts with "MI"
@@ -278,6 +308,9 @@ class Net4HomeSensor(SensorEntity):
         self.sensor_type = sensor_type
         self._unit = unit
         self._attr_unique_id = f"{entry.entry_id}_{slugify(device.device_id)}_{sensor_type}"
+        self._on_thermostat = self._thermostat_parent() is not None
+        if self._on_thermostat:
+            self._attr_has_entity_name = True
         self._attr_native_unit_of_measurement = unit
         # Set device_class for unit conversion, UI, and voice/cloud
         if sensor_type in ("temperature", "targettemp", "presetday", "presetnight"):
@@ -303,8 +336,9 @@ class Net4HomeSensor(SensorEntity):
             self._state = getattr(device, f"hs_{sensor_type.replace(' ', '_')}", None)
         else:
             self._state = None
-        # Avoid duplicating type in name when device name already describes it (e.g. "Humidity Sensor 25406")
-        if (device.model or "").lower() == sensor_type:
+        if self._on_thermostat:
+            self._attr_name = sensor_type
+        elif (device.model or "").lower() == sensor_type:
             self._attr_name = device.name
         else:
             self._attr_name = f"{device.name} {sensor_type}"
@@ -339,9 +373,21 @@ class Net4HomeSensor(SensorEntity):
             return True
         return getattr(self, "_attr_available", True)
 
+    def _thermostat_parent(self) -> Net4HomeDevice | None:
+        """Module that owns this temperature, light or humidity value."""
+        parent = self.api.devices.get((self.device.via_device or "").upper())
+        if is_thermostat_measured_sensor(self.device.name, getattr(parent, "model", None)):
+            return parent
+        return None
+
     @property
     def device_info(self) -> DeviceInfo:
         """Return device information."""
+        parent = self._thermostat_parent()
+        if parent is not None:
+            return DeviceInfo(
+                identifiers={(DOMAIN, parent.device_id.upper())},
+            )
         return DeviceInfo(
             identifiers={(DOMAIN, self.device.device_id.upper())},
             name=self.device.name,
@@ -353,8 +399,10 @@ class Net4HomeSensor(SensorEntity):
     async def async_added_to_hass(self):
         translations = await async_get_translations(self.hass, DOMAIN, "sensor")
         translated_name = translations.get(self.sensor_type, self.sensor_type)
-        # Avoid duplicating type in name when device name already describes it (e.g. "Humidity Sensor 25406")
-        if (self.device.model or "").lower() == self.sensor_type:
+        if self._on_thermostat:
+            self._attr_has_entity_name = True
+            self._attr_name = translated_name
+        elif (self.device.model or "").lower() == self.sensor_type:
             self._attr_name = self.device.name
         else:
             self._attr_name = f"{self.device.name} {translated_name}"
@@ -373,6 +421,8 @@ class Net4HomeSensor(SensorEntity):
                 self._state = val
                 self._attr_available = True
         self.async_write_ha_state()
+        if self._on_thermostat:
+            release_empty_thermostat_sensor_devices(self.hass, self.entry, self.api)
 
         # Normalize dispatcher key to uppercase so it matches API (device_id from packet is always uppercase)
         dispatcher_key = f"net4home_update_{self.device.device_id.upper()}_{slugify(self.sensor_type)}"
@@ -394,16 +444,11 @@ class Net4HomeSensor(SensorEntity):
         if self.sensor_type in ("presetday", "presetnight", "targettemp"):
             _LOGGER.debug(f"{self.entity_id} received {self.sensor_type}={value}")
 
-        if self.sensor_type == "temperature":
-            signal_key = f"net4home_temperature_update_{self.device.via_device}"
+        if self.sensor_type in ("temperature", "humidity") and self.device.via_device:
+            signal_key = (
+                f"net4home_{self.sensor_type}_update_{self.device.via_device.upper()}"
+            )
             async_dispatcher_send(self.hass, signal_key, value)
-
-        # Forward to climate only when sensor is OBJ child (via_device set). For MI devices
-        # (e.g. UP-T) the API already dispatches to device_id; climate uses device.* as fallback.
-        if self.sensor_type in {"targettemp", "presetday", "presetnight"} and self.device.via_device:
-            target_id = self.device.via_device.upper()
-            signal_key = f"net4home_update_{target_id}"
-            async_dispatcher_send(self.hass, signal_key, {self.sensor_type: value})
 
 
 class Net4HomeHsTimeClockSensor(SensorEntity):

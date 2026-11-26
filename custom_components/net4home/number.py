@@ -6,7 +6,7 @@ import logging
 from typing import Callable
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -97,6 +97,7 @@ class Net4HomePresetNumber(NumberEntity):
     """One of the two stored setpoints. A change writes both, because the module stores one record."""
 
     _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
 
     _attr_device_class = NumberDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS

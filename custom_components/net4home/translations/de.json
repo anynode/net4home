@@ -85,7 +85,10 @@
     "removed_after_short": "Weggezogen nach kurz",
     "sunrise": "Sonnenaufgang",
     "sunset": "Sonnenuntergang",
-    "broadcast interval": "Broadcast-Intervall"
+    "broadcast interval": "Broadcast-Intervall",
+    "temperature": "Temperatur",
+    "humidity": "Luftfeuchte",
+    "illuminance": "Helligkeit"
   },
   "button": {
     "read_device": "Lese Modul",

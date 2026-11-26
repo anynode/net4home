@@ -162,20 +162,22 @@ async def register_device_in_registry(
     nm: Optional[int] = None,
     ng: Optional[int] = None,
     timer_time1: Optional[int] = None,
+    create_registry_device: bool = True,
 ) -> None:
     """Register a net4home device and create the corresponding entity."""
     entry_id = entry.entry_id
     existing_devices = entry.options.get("devices", {})   # <--- AT THE TOP!
-    ensure_registry_device(
-        hass,
-        entry,
-        device_id,
-        name=name,
-        model=model,
-        sw_version=sw_version,
-        hw_version=hw_version,
-        via_device=via_device,
-    )
+    if create_registry_device:
+        ensure_registry_device(
+            hass,
+            entry,
+            device_id,
+            name=name,
+            model=model,
+            sw_version=sw_version,
+            hw_version=hw_version,
+            via_device=via_device,
+        )
 
     # Check, if the device is already in internal registry object
     # if api and device_id in api.devices:
