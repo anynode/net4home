@@ -5,6 +5,12 @@ All notable changes to the net4home Home Assistant integration will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.8] - 2026-11-28
+
+### Fixed
+- UP-AJ1, EXT-AJ1g and HS-AJ4-500 send up, down and stop to the motor on the next object address. A percent drive stays on the stored address, so a later command no longer only pauses the motor.
+- A UP-TLH or UP-T that drives a valve group shows that opening on the climate entity. A shared setpoint group is read as well, so those thermostats show the current setpoint.
+
 ## [1.3.7] - 2026-11-26
 
 ### Changed
