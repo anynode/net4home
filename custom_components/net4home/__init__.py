@@ -136,6 +136,10 @@ def _load_stored_devices(hass: HomeAssistant, entry: ConfigEntry, api: Net4HomeA
             min_hell=dev.get("min_hell"),
         )
         device.sw_version = sw_version or None
+        for key in ("setpoint_group", "heat_target", "cool_target"):
+            stored_address = dev.get(key)
+            if isinstance(stored_address, int) and stored_address > 0:
+                setattr(device, key, stored_address)
         api.devices[normalized_device_id] = device
         loaded_devices.append((device, sw_version, hw_version))
 

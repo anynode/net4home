@@ -1,9 +1,12 @@
 """Travel state and position for net4home covers.
 
-Commands use D0_SET with 3 = up, 1 = down, 0 = stop. The actor answers a
-status request with its own position in percent, 100 up and 0 down, or
-0xFF while it does not know it (no run time, or no full run since power-up).
-Home Assistant uses the same scale: 100 fully open, 0 fully closed.
+A plain cover has one object. Commands are D0_SET with 3 = up, 1 = down,
+0 = stop. UP-AJ1, EXT-AJ1g and HS-AJ4-500 store the percent object on the
+channel and keep the motor on the next address. D0_SET 0..100 on the percent
+object drives to that position. The same values on the motor object are
+stop, down and up. The actor answers a status request with its position in
+percent, 100 up and 0 down, or 0xFF while it does not know it (no run time,
+or no full run since power-up). Home Assistant uses the same scale.
 """
 
 from __future__ import annotations
@@ -15,6 +18,24 @@ MOTION_DOWN = 1
 MOTION_UP = 3
 
 POSITION_UNKNOWN = 0xFF
+
+# Configurator: ModulCanJalProzentFahrt. The channel address is even
+# (+0 percent, +1 motor). Other covers use the one stored address.
+PERCENT_COVER_MODELS = frozenset({"UP-AJ1", "EXT-AJ1g", "HS-AJ4-500"})
+
+
+def cover_has_percent_channel(model: str | None) -> bool:
+    """True when the module has a percent object and a motor object."""
+    return model in PERCENT_COVER_MODELS
+
+
+def cover_motor_address(objadr: int | None, model: str | None) -> int | None:
+    """Object that takes up, down and stop. Percent drives stay on objadr."""
+    if objadr is None:
+        return None
+    if cover_has_percent_channel(model):
+        return objadr + 1
+    return objadr
 
 
 def cover_position_from_status(status: int) -> int | None:

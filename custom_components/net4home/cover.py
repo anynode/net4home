@@ -16,7 +16,13 @@ from homeassistant.util import slugify
 
 from .api import Net4HomeApi, Net4HomeDevice
 from .const import DOMAIN
-from .cover_motion import MOTION_DOWN, MOTION_STOP, MOTION_UP, CoverTravel
+from .cover_motion import (
+    MOTION_DOWN,
+    MOTION_STOP,
+    MOTION_UP,
+    CoverTravel,
+    cover_has_percent_channel,
+)
 from .group_entity import (
     ATTR_GROUPS,
     Net4HomeGroupCover,
@@ -110,6 +116,16 @@ class Net4HomeCover(RestoreEntity, CoverEntity):
     def _run_time(self) -> float | None:
         value = getattr(self.device, "timer_time1", None)
         return float(value) if isinstance(value, (int, float)) and value > 0 else None
+
+    def _module_model(self) -> str | None:
+        """Model of the module that owns this channel."""
+        parent_id = self.device.via_device
+        parent = self.api.devices.get(parent_id) if parent_id else None
+        return getattr(parent, "model", None) if parent else None
+
+    def _percent_channel(self) -> bool:
+        """UP-AJ1 and the same hardware drive to a percent on their own."""
+        return cover_has_percent_channel(self._module_model())
 
     @property
     def available(self) -> bool:
@@ -294,11 +310,54 @@ class Net4HomeCover(RestoreEntity, CoverEntity):
         self._cancel(target=True)
         await self._command(MOTION_STOP)
 
+    async def _drive_percent(self, target: int) -> None:
+        """Tell a percent-capable actor the target. It stops there itself."""
+        ensure_connected(self.api)
+        current = self._travel.position_at(time.monotonic(), self._run_time)
+        if current is not None and target == current:
+            if self._travel.motion != MOTION_STOP:
+                await self.api.async_stop_cover(self.device.device_id)
+                self._apply(MOTION_STOP)
+            return
+        await self.api.async_drive_cover_percent(self.device.device_id, target)
+        if current is None:
+            motion = MOTION_UP if target >= 50 else MOTION_DOWN
+        else:
+            motion = MOTION_UP if target > current else MOTION_DOWN
+        self._apply(motion)
+        run_time = self._run_time
+        if current is not None and run_time and target not in (0, 100):
+            seconds = abs(target - current) * run_time / 100.0
+            self._cancel_target = async_call_later(
+                self.hass, seconds, self._percent_arrived_callback(target)
+            )
+
+    def _percent_arrived_callback(self, target: int):
+        """The actor stops at the percent. Freeze the estimate and read it back."""
+
+        @callback
+        def _arrived(_now) -> None:
+            self._cancel_target = None
+            if self._travel.motion == MOTION_STOP:
+                return
+            self._travel.position = target
+            self._travel.motion = MOTION_STOP
+            self._travel.started_at = None
+            self._travel.closed = target == 0
+            self._cancel(end=True, refresh=True)
+            self._write()
+            self._request_position()
+
+        return _arrived
+
     async def async_set_cover_position(self, **kwargs):
         """Run towards a position and stop after the computed time."""
         target = int(kwargs[ATTR_POSITION])
         run_time = self._run_time
         self._cancel(target=True)
+        if self._percent_channel():
+            await self._drive_percent(max(0, min(100, target)))
+            return
         if target >= 100:
             await self._command(MOTION_UP)
             return

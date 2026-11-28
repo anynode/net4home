@@ -61,7 +61,10 @@ from .alarm_layout import (
 )
 from .tlh_layout import (
     climate_regulators,
+    tlh_address_label,
     tlh_measured_sensor,
+    tlh_reply_kind,
+    tlh_targets_from_f1,
     tlh_uses_fixed_sensor_map,
 )
 from .cover_motion import cover_position_from_status
@@ -164,16 +167,17 @@ class PacketDispatch:
                                         except Exception as e:
                                             _LOGGER.error(f"Failed to send discovery query to {mi_device_id}: {e}")
                                 
-                                # UP-TLH/UP-T: Commands sent TO the device (by any bus participant) – update from ipdest
+                                # UP-TLH/UP-T: a setpoint or a valve command, on the object or on a group.
                                 if b0 == D0_SET and len(paket.ddata) >= 3:
-                                    device = self._find_up_tlh_by_objadr(paket.ipdest)
-                                    if device:
-                                        # ddata[1] = Sollwert_High, ddata[2] = Sollwert_Low (Doku High/Low)
-                                        sollwert_temp = (paket.ddata[1] * 256 + paket.ddata[2]) / 10.0
-                                        device.targettemp = sollwert_temp
-                                        dispatch_id = device.device_id.upper()
-                                        async_dispatcher_send(self._hass, f"net4home_update_{dispatch_id}", {"targettemp": sollwert_temp})
-                                        async_dispatcher_send(self._hass, f"net4home_update_{dispatch_id}_targettemp", sollwert_temp)
+                                    for device, kind in self._tlh_matches(paket.ipdest):
+                                        if kind == "targettemp":
+                                            sollwert_temp = (paket.ddata[1] * 256 + paket.ddata[2]) / 10.0
+                                            device.targettemp = sollwert_temp
+                                            dispatch_id = device.device_id.upper()
+                                            async_dispatcher_send(self._hass, f"net4home_update_{dispatch_id}", {"targettemp": sollwert_temp})
+                                            async_dispatcher_send(self._hass, f"net4home_update_{dispatch_id}_targettemp", sollwert_temp)
+                                        elif kind in ("heat", "cool"):
+                                            self._note_tlh_valve(device, kind, paket.ddata[1], paket.ddata[2])
 
                                 if b0 == D0_SET and len(paket.ddata) >= 2:
                                     self._dispatch_cover_motion(paket.ipdest, paket.ddata[1])
@@ -192,8 +196,9 @@ class PacketDispatch:
                                         async_dispatcher_send(self._hass, f"net4home_update_{dispatch_id}_presetnight", presetnight)
                                 
                                 if b0 == D0_SET_N and len(paket.ddata) >= 2:
-                                    device = self._find_up_tlh_by_objadr(paket.ipdest)
-                                    if device:
+                                    for device, kind in self._tlh_matches(paket.ipdest):
+                                        if kind != "targettemp":
+                                            continue
                                         heat_active, cool_active, hvac_mode = climate_regulators(paket.ddata[1])
                                         device.heat_active = heat_active
                                         device.cool_active = cool_active
@@ -411,6 +416,12 @@ class PacketDispatch:
                                             device_id = obj_device_id
                                             device = obj_device
                                         else:
+                                            # A group address is not a missing channel. A thermostat
+                                            # that drives this group learns the valve opening from it.
+                                            if self._note_tlh_valves_at(paket.objsrc, paket.ddata):
+                                                continue
+                                            if paket.objsrc and paket.objsrc & 0x8000:
+                                                continue
                                             # Channel was never stored (e.g. OBJ15801 on MI0158). Read the module again.
                                             await self.async_request_missing_actor_channels(device.device_id)
                                             continue
@@ -459,17 +470,25 @@ class PacketDispatch:
                                         continue
 
                                     if device.device_type == 'climate':
-                                        # For UP-TLH/UP-T: Determine sensor type based on objadr relationship
-                                        # According to documentation: objadr + 0 = setpoint (targettemp), objadr + 1 = day value (presetday), objadr + 2 = night value (presetnight)
-                                        # paket.objsrc is the object address from which the packet comes
-                                        sensor_key = None
-                                        if device.objadr is not None:
-                                            if paket.objsrc == device.objadr:
-                                                sensor_key = "targettemp"
-                                            elif paket.objsrc == device.objadr + 1:
-                                                sensor_key = "presetday"
-                                            elif paket.objsrc == device.objadr + 2:
-                                                sensor_key = "presetnight"
+                                        # objadr is the setpoint, +1 the day value, +2 the night value.
+                                        # The heat and cool actors, and the setpoint group, are separate
+                                        # addresses from modulspec 0xF1. A group address has bit 0x8000.
+                                        kind = tlh_reply_kind(
+                                            device.objadr,
+                                            getattr(device, "setpoint_group", None),
+                                            getattr(device, "heat_target", None),
+                                            getattr(device, "cool_target", None),
+                                            paket.objsrc,
+                                        )
+                                        if kind in ("heat", "cool"):
+                                            if len(paket.ddata) >= 3:
+                                                self._note_tlh_valve(
+                                                    device, kind, paket.ddata[1], paket.ddata[2]
+                                                )
+                                            continue
+                                        sensor_key = kind if kind in (
+                                            "targettemp", "presetday", "presetnight"
+                                        ) else None
 
                                         if sensor_key:
                                             # According to documentation: Setpoint_Temperature = (ddata[1] + ddata[2] * 256) / 10.0 (Little Endian)
@@ -1362,63 +1381,75 @@ class PacketDispatch:
                                                 _LOGGER.warning(f"D0_RD_MODULSPEC_DATA_ACK packet too short for 0xF0: {len(paket.ddata)} bytes")
                                             continue
                                         
-                                        if b1 == 0xF1:  # Heat/Cool Objektadressen (UP-TLH/UP-T)
-                                            if len(paket.ddata) >= 10:
-                                                b2 = paket.ddata[2]
-                                                b3 = paket.ddata[3]
-                                                b6 = paket.ddata[6]  # heat (hi)
-                                                b7 = paket.ddata[7]  # heat (lo)
-                                                b8 = paket.ddata[8]  # cool (hi)
-                                                b9 = paket.ddata[9]  # cool (lo)
-                                                objadr = (b2 << 8) + b3
-                                                obj_heat = (b6 << 8) + b7
-                                                obj_cool = (b8 << 8) + b9
-
-                                                if objadr <= 0:
-                                                    device.objadr = None
-                                                    device.tlh_f1_reply = 0
-                                                    _LOGGER.warning(
-                                                        "D0_RD_MODULSPEC_DATA_ACK 0xF1 for %s: base address is 0, raw %s",
-                                                        device_id,
-                                                        paket.ddata.hex(),
+                                        if b1 == 0xF1:  # Setpoint, group and heat/cool actors
+                                            targets = tlh_targets_from_f1(paket.ddata)
+                                            if targets is None:
+                                                _LOGGER.warning(
+                                                    "D0_RD_MODULSPEC_DATA_ACK packet too short for 0xF1: %s bytes",
+                                                    len(paket.ddata),
+                                                )
+                                                continue
+                                            objadr = targets["base"]
+                                            device.setpoint_group = targets["setpoint_group"]
+                                            device.heat_target = targets["heat"]
+                                            device.cool_target = targets["cool"]
+                                            _LOGGER.info(
+                                                "UP-TLH %s setpoint %s, heat %s, cool %s, setpoint group %s",
+                                                device_id,
+                                                tlh_address_label(objadr),
+                                                tlh_address_label(targets["heat"]),
+                                                tlh_address_label(targets["cool"]),
+                                                tlh_address_label(targets["setpoint_group"]),
+                                            )
+                                            try:
+                                                devices = dict(self._entry.options.get("devices", {}))
+                                                stored = devices.get(device_id)
+                                                if isinstance(stored, dict):
+                                                    if objadr:
+                                                        stored["objadr"] = objadr
+                                                    else:
+                                                        stored.pop("objadr", None)
+                                                    for option_key, value in (
+                                                        ("setpoint_group", targets["setpoint_group"]),
+                                                        ("heat_target", targets["heat"]),
+                                                        ("cool_target", targets["cool"]),
+                                                    ):
+                                                        if value:
+                                                            stored[option_key] = value
+                                                        else:
+                                                            stored.pop(option_key, None)
+                                                    new_options = dict(self._entry.options)
+                                                    new_options["devices"] = devices
+                                                    self._hass.config_entries.async_update_entry(
+                                                        self._entry, options=new_options
                                                     )
-                                                    try:
-                                                        devices = dict(self._entry.options.get("devices", {}))
-                                                        if device_id in devices and "objadr" in devices[device_id]:
-                                                            devices[device_id].pop("objadr", None)
-                                                            new_options = dict(self._entry.options)
-                                                            new_options["devices"] = devices
-                                                            self._hass.config_entries.async_update_entry(
-                                                                self._entry, options=new_options
-                                                            )
-                                                    except Exception as e:
-                                                        _LOGGER.error(f"Failed to clear objadr for {device_id}: {e}")
-                                                    await self._async_flush_pending_tlh_sensors(device)
-                                                    continue
+                                            except Exception as e:
+                                                _LOGGER.error("Failed to save UP-TLH targets for %s: %s", device_id, e)
 
-                                                device.objadr = objadr
-                                                device.tlh_f1_reply = objadr
-                                                try:
-                                                    devices = dict(self._entry.options.get("devices", {}))
-                                                    if device_id in devices:
-                                                        devices[device_id]["objadr"] = objadr
-                                                        new_options = dict(self._entry.options)
-                                                        new_options["devices"] = devices
-                                                        self._hass.config_entries.async_update_entry(self._entry, options=new_options)
-                                                except Exception as e:
-                                                    _LOGGER.error(f"Failed to save objadr for {device_id}: {e}")
-
+                                            if not objadr:
+                                                device.objadr = None
+                                                device.tlh_f1_reply = 0
+                                                _LOGGER.warning(
+                                                    "D0_RD_MODULSPEC_DATA_ACK 0xF1 for %s: base address is 0, raw %s",
+                                                    device_id,
+                                                    paket.ddata.hex(),
+                                                )
                                                 await self._async_flush_pending_tlh_sensors(device)
+                                                continue
 
-                                                # D0_REQ an die Basisadresse, um den Sollwert zu lesen
+                                            device.objadr = objadr
+                                            device.tlh_f1_reply = objadr
+                                            await self._async_flush_pending_tlh_sensors(device)
+
+                                            for address in (objadr, targets["setpoint_group"]):
+                                                if not address:
+                                                    continue
                                                 await self._packet_sender.send_raw_command(
-                                                    ipdst=objadr,
+                                                    ipdst=address,
                                                     ddata=bytes([D0_REQ, 0x00, 0x00]),
                                                     objsource=self._objadr,
                                                     mi=self._mi,
                                                 )
-                                            else:
-                                                _LOGGER.warning(f"D0_RD_MODULSPEC_DATA_ACK packet too short for 0xF1: {len(paket.ddata)} bytes")
                                             continue
                                         
                                         # UP-TLH / UP-T: channels 0, 1, 2 are temperature, illuminance, humidity.

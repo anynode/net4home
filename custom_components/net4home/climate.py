@@ -2,7 +2,11 @@ import logging
 from typing import Callable
 
 from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import ClimateEntityFeature, HVACMode
+from homeassistant.components.climate.const import (
+    ClimateEntityFeature,
+    HVACAction,
+    HVACMode,
+)
 from homeassistant.const import UnitOfTemperature
 
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -13,6 +17,7 @@ from homeassistant.core import callback
 
 from .const import DOMAIN
 from .helpers import bus_connected, listen_connection, parent_device_link
+from .tlh_layout import tlh_address_label
 from .api import Net4HomeApi, Net4HomeDevice
 
 _LOGGER = logging.getLogger(__name__)
@@ -171,12 +176,34 @@ class Net4HomeClimate(ClimateEntity):
         self.async_write_ha_state()
 
     @property
+    def hvac_action(self) -> HVACAction | None:
+        """Heating or cooling while the actor the thermostat drives is open."""
+        heat = getattr(self.device, "heat_percent", None)
+        cool = getattr(self.device, "cool_percent", None)
+        if heat:
+            return HVACAction.HEATING
+        if cool:
+            return HVACAction.COOLING
+        if heat is None and cool is None:
+            return None
+        return HVACAction.IDLE
+
+    @property
     def extra_state_attributes(self):
         """Heating and cooling controller, as two independent flags."""
-        return {
+        attributes = {
             "heat_active": self._heat_active,
             "cool_active": self._cool_active,
         }
+        for key in ("heat_target", "cool_target", "setpoint_group"):
+            label = tlh_address_label(getattr(self.device, key, None))
+            if label:
+                attributes[key] = label
+        for key in ("heat_percent", "cool_percent"):
+            value = getattr(self.device, key, None)
+            if value is not None:
+                attributes[key] = value
+        return attributes
 
     @callback
     def _handle_update(self, data: dict):

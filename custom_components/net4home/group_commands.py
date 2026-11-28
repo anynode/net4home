@@ -16,6 +16,7 @@ from .cover_motion import (
     MOTION_DOWN,
     MOTION_STOP,
     MOTION_UP,
+    cover_motor_address,
 )
 from .groups import (
     index_groups,
@@ -40,14 +41,20 @@ class GroupCommands:
         _LOGGER.info("Group %s command %s", address & 0x7FFF, value & 0xFF)
         self._dispatch_cover_motion(address, value & 0xFF)
 
+    def _cover_module_model(self, device) -> str | None:
+        """Model of the module that owns this cover channel."""
+        parent = self.devices.get(device.via_device) if device.via_device else None
+        return getattr(parent, "model", None) if parent else None
+
     def _dispatch_cover_motion(self, address: int, value: int) -> None:
-        """Tell covers that a run command went to their address or group."""
+        """Tell covers that a run command went to their motor address or group."""
         if value not in (MOTION_STOP, MOTION_DOWN, MOTION_UP):
             return
         targets = {
             device.device_id
             for device in self.devices.values()
-            if device.device_type == "cover" and device.objadr == address
+            if device.device_type == "cover"
+            and cover_motor_address(device.objadr, self._cover_module_model(device)) == address
         }
         for group in self.groups:
             if group.get("address") != address:

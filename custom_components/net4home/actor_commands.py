@@ -14,6 +14,13 @@ from .const import (
     D1_ENABLE_CONFIGURATION_OK_BYTE,
     SEND_AS_IP,
 )
+from .cover_motion import (
+    MOTION_DOWN,
+    MOTION_STOP,
+    MOTION_UP,
+    cover_has_percent_channel,
+    cover_motor_address,
+)
 from .dimmer_layout import light_on_command
 
 _LOGGER = logging.getLogger(__name__)
@@ -295,83 +302,78 @@ class ActorCommands:
         except Exception as e:
             _LOGGER.error(f"Error reading device configuration for {device_id}: {e}")
 
+    def _cover_module_model(self, device) -> str | None:
+        """Model of the module that owns this cover channel."""
+        parent_id = getattr(device, "via_device", None)
+        parent = self.devices.get(parent_id) if parent_id else None
+        return getattr(parent, "model", None) if parent else None
+
+    def _cover_device(self, device_id: str):
+        """Cover channel, or None when the id or its object address is unusable."""
+        if not str(device_id).startswith("OBJ"):
+            _LOGGER.warning("Invalid device_id: %s", device_id)
+            return None
+        device = self.devices.get(device_id)
+        if device is None or device.objadr is None:
+            _LOGGER.warning("No objadr for %s", device_id)
+            return None
+        return device
+
+    async def _send_cover(self, device_id: str, address: int, value: int, label: str) -> None:
+        await self._packet_sender.send_raw_command(
+            ipdst=address,
+            ddata=bytes([D0_SET, value & 0xFF, 0x00]),
+            objsource=self._objadr,
+            mi=self._mi,
+        )
+        _LOGGER.debug("Cover command %s sent to %s (OBJ=%s)", label, device_id, address)
+
     async def async_open_cover(self, device_id: str):
-        """Send open signal to net4home device."""
+        """Send open to the motor object."""
         try:
-            if not device_id.startswith("OBJ"):
-                _LOGGER.warning(f"Invalid device_id: {device_id}")
+            device = self._cover_device(device_id)
+            if device is None:
                 return
-
-            device = self.devices.get(device_id)
-            objadr = device.objadr if device else None
-            
-            if objadr is None:
-                _LOGGER.warning(f"No objadr for {device_id}")
-                return
-
-            await self._packet_sender.send_raw_command(
-                ipdst=objadr,
-                ddata=bytes([D0_SET, 0x03, 0x00]), 
-                objsource=self._objadr,
-                mi=self._mi,
-            )
-
-            _LOGGER.debug(f"Cover command OPEN sent to {device_id} (OBJ={objadr})")
-
+            address = cover_motor_address(device.objadr, self._cover_module_model(device))
+            await self._send_cover(device_id, address, MOTION_UP, "OPEN")
         except Exception as e:
-            _LOGGER.error(f"Error opening cover for {device_id}: {e}")
+            _LOGGER.error("Error opening cover for %s: %s", device_id, e)
 
     async def async_close_cover(self, device_id: str):
-        """Send close signal to net4home device."""
+        """Send close to the motor object."""
         try:
-            if not device_id.startswith("OBJ"):
-                _LOGGER.warning(f"Invalid device_id: {device_id}")
+            device = self._cover_device(device_id)
+            if device is None:
                 return
-
-            device = self.devices.get(device_id)
-            objadr = device.objadr if device else None
-            
-            if objadr is None:
-                _LOGGER.warning(f"No objadr for {device_id}")
-                return
-
-            await self._packet_sender.send_raw_command(
-                ipdst=objadr,
-                ddata=bytes([D0_SET, 0x01, 0x00]), 
-                objsource=self._objadr,
-                mi=self._mi,
-            )
-
-            _LOGGER.debug(f"Cover command CLOSE sent to {device_id} (OBJ={objadr})")
-
+            address = cover_motor_address(device.objadr, self._cover_module_model(device))
+            await self._send_cover(device_id, address, MOTION_DOWN, "CLOSE")
         except Exception as e:
-            _LOGGER.error(f"Error turning OFF for {device_id}: {e}")
+            _LOGGER.error("Error closing cover for %s: %s", device_id, e)
 
     async def async_stop_cover(self, device_id: str):
-        """Send stop signal to net4home device."""
+        """Send stop to the motor object."""
         try:
-            if not device_id.startswith("OBJ"):
-                _LOGGER.warning(f"Invalid device_id: {device_id}")
+            device = self._cover_device(device_id)
+            if device is None:
                 return
-
-            device = self.devices.get(device_id)
-            objadr = device.objadr if device else None
-            
-            if objadr is None:
-                _LOGGER.warning(f"No objadr for {device_id}")
-                return
-
-            await self._packet_sender.send_raw_command(
-                ipdst=objadr,
-                ddata=bytes([D0_SET, 0x00, 0x00]), 
-                objsource=self._objadr,
-                mi=self._mi,
-            )
-
-            _LOGGER.debug(f"Cover command STOP sent to {device_id} (OBJ={objadr})")
-
+            address = cover_motor_address(device.objadr, self._cover_module_model(device))
+            await self._send_cover(device_id, address, MOTION_STOP, "STOP")
         except Exception as e:
-            _LOGGER.error(f"Error stopping cover for {device_id}: {e}")
+            _LOGGER.error("Error stopping cover for %s: %s", device_id, e)
+
+    async def async_drive_cover_percent(self, device_id: str, position: int) -> None:
+        """Drive a percent-capable cover to a position on its percent object."""
+        try:
+            device = self._cover_device(device_id)
+            if device is None:
+                return
+            if not cover_has_percent_channel(self._cover_module_model(device)):
+                _LOGGER.warning("%s has no percent object", device_id)
+                return
+            position = max(0, min(100, int(position)))
+            await self._send_cover(device_id, device.objadr, position, f"POSITION {position}")
+        except Exception as e:
+            _LOGGER.error("Error driving %s to %s%%: %s", device_id, position, e)
 
     async def async_turn_on_light(self, device_id: str, brightness: int | None = 255):
         """Turn a dimmer on. None on a timer dimmer recalls the last level."""

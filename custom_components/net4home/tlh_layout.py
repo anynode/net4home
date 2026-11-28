@@ -50,6 +50,102 @@ def is_thermostat_measured_sensor(name: Optional[str], parent_model: Optional[st
     return any(lowered.startswith(prefix) for prefix in _MEASURED_SENSOR_PREFIXES)
 
 
+GROUP_BIT = 0x8000
+
+
+def _word(ddata: bytes, index: int) -> int:
+    return (ddata[index] << 8) | ddata[index + 1]
+
+
+def _group_field(word: int) -> Optional[int]:
+    """Temperatursollwert-Gruppe. The field is a group, with or without the bit."""
+    if word <= 0 or word >= 0xFFFF:
+        return None
+    number = word & 0x7FFF
+    if number == 0:
+        return None
+    return GROUP_BIT | number
+
+
+def _actor_field(word: int) -> Optional[int]:
+    """Heat or cool actor. Bit 0x8000 is a group, otherwise an object. 0 is unused."""
+    if word <= 0 or word >= 0xFFFF:
+        return None
+    return word
+
+
+def tlh_targets_from_f1(ddata: bytes) -> Optional[dict]:
+    """Addresses from modulspec index 0xF1.
+
+    Bytes 2-3 are the setpoint object. Bytes 4-5 are the setpoint group.
+    Bytes 6-7 and 8-9 are the heat and cool actors. A group address has
+    bit 0x8000 set. Zero means that output is unused.
+    """
+    if len(ddata) < 10 or ddata[1] != 0xF1:
+        return None
+    base = _word(ddata, 2)
+    return {
+        "base": base if 0 < base < GROUP_BIT else None,
+        "setpoint_group": _group_field(_word(ddata, 4)),
+        "heat": _actor_field(_word(ddata, 6)),
+        "cool": _actor_field(_word(ddata, 8)),
+    }
+
+
+def tlh_address_label(address: Optional[int]) -> Optional[str]:
+    """G500 for a group, the object number otherwise."""
+    if not address:
+        return None
+    if address & GROUP_BIT:
+        return f"G{address & 0x7FFF}"
+    return str(address)
+
+
+def tlh_reply_kind(
+    base: Optional[int],
+    setpoint_group: Optional[int],
+    heat: Optional[int],
+    cool: Optional[int],
+    source: Optional[int],
+) -> Optional[str]:
+    """What an address means for one thermostat.
+
+    The setpoint object and its day and night neighbours win over an actor
+    that was configured on the same address. A group used as the heat or cool
+    actor is the valve output. The setpoint group carries the same temperature
+    reply as the setpoint object, so several thermostats can follow one group.
+    """
+    if not source:
+        return None
+    if base and source == base:
+        return "targettemp"
+    if base and source == base + 1:
+        return "presetday"
+    if base and source == base + 2:
+        return "presetnight"
+    if heat and source == heat:
+        return "heat"
+    if cool and source == cool:
+        return "cool"
+    if setpoint_group and source == setpoint_group:
+        return "targettemp"
+    return None
+
+
+def tlh_valve_percent(hi: int, lo: int) -> int:
+    """Valve opening 0..100 from a D0_SET or actor status word.
+
+    A word of 0..100 is the percent. A command echoed as percent*256 stores
+    the percent in the high byte.
+    """
+    word = ((hi & 0xFF) << 8) | (lo & 0xFF)
+    if word <= 100:
+        return word
+    if (lo & 0xFF) == 0 and (hi & 0xFF) <= 100:
+        return hi & 0xFF
+    return min(word, 100)
+
+
 def climate_regulators(status: int) -> tuple[bool, bool, str]:
     """Heating and cooling controller from the setpoint status byte.
 

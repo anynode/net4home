@@ -24,6 +24,9 @@ from .const import (
 )
 from .tlh_layout import (
     pack_day_night_record,
+    tlh_address_label,
+    tlh_reply_kind,
+    tlh_valve_percent,
     tlh_measured_sensor,
     tlh_uses_fixed_sensor_map,
 )
@@ -402,15 +405,24 @@ class ClimateCommands:
             if objadr is None:
                 _LOGGER.info("UP-TLH %s has no setpoint address, setpoint not read", device_id)
                 continue
+            addresses = [objadr]
+            group = getattr(device, "setpoint_group", None)
+            if group and group not in addresses:
+                addresses.append(group)
             try:
-                _LOGGER.debug("Reading setpoint of %s at object %s", device_id, objadr)
-                await self._packet_sender.send_raw_command(
-                    ipdst=objadr,
-                    ddata=bytes([D0_REQ, 0x00, 0x00]),
-                    objsource=self._objadr,
-                    mi=self._mi,
-                )
-                await asyncio.sleep(0.2)
+                for address in addresses:
+                    _LOGGER.debug(
+                        "Reading setpoint of %s at %s",
+                        device_id,
+                        tlh_address_label(address),
+                    )
+                    await self._packet_sender.send_raw_command(
+                        ipdst=address,
+                        ddata=bytes([D0_REQ, 0x00, 0x00]),
+                        objsource=self._objadr,
+                        mi=self._mi,
+                    )
+                    await asyncio.sleep(0.2)
             except (ValueError, Exception) as err:
                 _LOGGER.warning("Failed to read setpoint of %s: %s", device_id, err)
 
@@ -455,15 +467,51 @@ class ClimateCommands:
 
     def _find_up_tlh_by_objadr(self, objadr: int):
         """Find a UP-TLH or UP-T climate device by its setpoint object address."""
-        for device in self.devices.values():
-            if (
-                device.device_type == "climate"
-                and device.model in ("UP-TLH", "UP-T")
-                and device.objadr is not None
-                and device.objadr == objadr
-            ):
+        for device, kind in self._tlh_matches(objadr):
+            if kind == "targettemp" and device.objadr == objadr:
                 return device
         return None
+
+    def _tlh_matches(self, address: int) -> list:
+        """Thermostats whose setpoint or actor address is this bus address."""
+        if not address:
+            return []
+        found = []
+        for device in self.devices.values():
+            if device.device_type != "climate" or device.model not in ("UP-TLH", "UP-T"):
+                continue
+            kind = tlh_reply_kind(
+                device.objadr,
+                getattr(device, "setpoint_group", None),
+                getattr(device, "heat_target", None),
+                getattr(device, "cool_target", None),
+                address,
+            )
+            if kind:
+                found.append((device, kind))
+        return found
+
+    def _note_tlh_valve(self, device, role: str, hi: int, lo: int) -> None:
+        """Remember the opening a thermostat sent to its heat or cool actor."""
+        percent = tlh_valve_percent(hi, lo)
+        setattr(device, f"{role}_percent", percent)
+        async_dispatcher_send(
+            self._hass,
+            f"net4home_update_{device.device_id.upper()}",
+            {f"{role}_percent": percent},
+        )
+
+    def _note_tlh_valves_at(self, address: int, ddata: bytes) -> bool:
+        """Apply a valve status that arrived on a group or actor address."""
+        if len(ddata) < 3:
+            return False
+        noted = False
+        for device, kind in self._tlh_matches(address):
+            if kind not in ("heat", "cool"):
+                continue
+            self._note_tlh_valve(device, kind, ddata[1], ddata[2])
+            noted = True
+        return noted
 
     async def async_set_climate_mode(self, device_id: str, hvac_mode: str, target_temp: float = None):
         """Set climate mode using D0_SET_N: bit0 = Heat ON, bit1 = Cool ON.
