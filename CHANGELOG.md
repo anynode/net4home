@@ -5,6 +5,11 @@ All notable changes to the net4home Home Assistant integration will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Jalousie Auf/Ab/Stopp go to the move address (channel object + 1). Stop as D0_SET 0 on the percent address was "drive to 0%", so after the first command the motor only paused briefly and then ran to the end ([#20](https://github.com/anynode/net4home/issues/20)).
+
 ## [1.3.7] - 2026-11-26
 
 ### Changed

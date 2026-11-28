@@ -14,6 +14,7 @@ from .const import (
     D1_ENABLE_CONFIGURATION_OK_BYTE,
     SEND_AS_IP,
 )
+from .cover_motion import MOTION_DOWN, MOTION_STOP, MOTION_UP, cover_move_address
 from .dimmer_layout import light_on_command
 
 _LOGGER = logging.getLogger(__name__)
@@ -295,83 +296,54 @@ class ActorCommands:
         except Exception as e:
             _LOGGER.error(f"Error reading device configuration for {device_id}: {e}")
 
-    async def async_open_cover(self, device_id: str):
-        """Send open signal to net4home device."""
+    async def _async_cover_move(self, device_id: str, motion: int, label: str) -> None:
+        """Send Auf / Ab / Stopp to the move address (base objadr + 1).
+
+        The stored objadr is the percent address. D0_SET 0 there means
+        "drive to 0%", not stop.
+        """
         try:
             if not device_id.startswith("OBJ"):
-                _LOGGER.warning(f"Invalid device_id: {device_id}")
+                _LOGGER.warning("Invalid device_id: %s", device_id)
                 return
 
             device = self.devices.get(device_id)
             objadr = device.objadr if device else None
-            
+
             if objadr is None:
-                _LOGGER.warning(f"No objadr for {device_id}")
+                _LOGGER.warning("No objadr for %s", device_id)
                 return
 
+            move_adr = cover_move_address(objadr)
             await self._packet_sender.send_raw_command(
-                ipdst=objadr,
-                ddata=bytes([D0_SET, 0x03, 0x00]), 
+                ipdst=move_adr,
+                ddata=bytes([D0_SET, motion & 0xFF, 0x00]),
                 objsource=self._objadr,
                 mi=self._mi,
             )
-
-            _LOGGER.debug(f"Cover command OPEN sent to {device_id} (OBJ={objadr})")
+            _LOGGER.debug(
+                "Cover command %s sent to %s (move OBJ=%s, base OBJ=%s)",
+                label,
+                device_id,
+                move_adr,
+                objadr,
+            )
+            self._dispatch_cover_motion(move_adr, motion & 0xFF)
 
         except Exception as e:
-            _LOGGER.error(f"Error opening cover for {device_id}: {e}")
+            _LOGGER.error("Error sending cover %s for %s: %s", label, device_id, e)
+
+    async def async_open_cover(self, device_id: str):
+        """Send open (Auf) to the cover move address."""
+        await self._async_cover_move(device_id, MOTION_UP, "OPEN")
 
     async def async_close_cover(self, device_id: str):
-        """Send close signal to net4home device."""
-        try:
-            if not device_id.startswith("OBJ"):
-                _LOGGER.warning(f"Invalid device_id: {device_id}")
-                return
-
-            device = self.devices.get(device_id)
-            objadr = device.objadr if device else None
-            
-            if objadr is None:
-                _LOGGER.warning(f"No objadr for {device_id}")
-                return
-
-            await self._packet_sender.send_raw_command(
-                ipdst=objadr,
-                ddata=bytes([D0_SET, 0x01, 0x00]), 
-                objsource=self._objadr,
-                mi=self._mi,
-            )
-
-            _LOGGER.debug(f"Cover command CLOSE sent to {device_id} (OBJ={objadr})")
-
-        except Exception as e:
-            _LOGGER.error(f"Error turning OFF for {device_id}: {e}")
+        """Send close (Ab) to the cover move address."""
+        await self._async_cover_move(device_id, MOTION_DOWN, "CLOSE")
 
     async def async_stop_cover(self, device_id: str):
-        """Send stop signal to net4home device."""
-        try:
-            if not device_id.startswith("OBJ"):
-                _LOGGER.warning(f"Invalid device_id: {device_id}")
-                return
-
-            device = self.devices.get(device_id)
-            objadr = device.objadr if device else None
-            
-            if objadr is None:
-                _LOGGER.warning(f"No objadr for {device_id}")
-                return
-
-            await self._packet_sender.send_raw_command(
-                ipdst=objadr,
-                ddata=bytes([D0_SET, 0x00, 0x00]), 
-                objsource=self._objadr,
-                mi=self._mi,
-            )
-
-            _LOGGER.debug(f"Cover command STOP sent to {device_id} (OBJ={objadr})")
-
-        except Exception as e:
-            _LOGGER.error(f"Error stopping cover for {device_id}: {e}")
+        """Send stop to the cover move address."""
+        await self._async_cover_move(device_id, MOTION_STOP, "STOP")
 
     async def async_turn_on_light(self, device_id: str, brightness: int | None = 255):
         """Turn a dimmer on. None on a timer dimmer recalls the last level."""

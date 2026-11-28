@@ -16,6 +16,7 @@ from .cover_motion import (
     MOTION_DOWN,
     MOTION_STOP,
     MOTION_UP,
+    cover_move_address,
 )
 from .groups import (
     index_groups,
@@ -41,13 +42,19 @@ class GroupCommands:
         self._dispatch_cover_motion(address, value & 0xFF)
 
     def _dispatch_cover_motion(self, address: int, value: int) -> None:
-        """Tell covers that a run command went to their address or group."""
+        """Tell covers that a run command went to their move address or group.
+
+        Channel Auf/Ab/Stopp use objadr + 1. The base objadr is percent only,
+        so a D0_SET 0 there must not be treated as stop.
+        """
         if value not in (MOTION_STOP, MOTION_DOWN, MOTION_UP):
             return
         targets = {
             device.device_id
             for device in self.devices.values()
-            if device.device_type == "cover" and device.objadr == address
+            if device.device_type == "cover"
+            and isinstance(device.objadr, int)
+            and cover_move_address(device.objadr) == address
         }
         for group in self.groups:
             if group.get("address") != address:

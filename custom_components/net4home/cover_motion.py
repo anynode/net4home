@@ -1,9 +1,15 @@
 """Travel state and position for net4home covers.
 
-Commands use D0_SET with 3 = up, 1 = down, 0 = stop. The actor answers a
-status request with its own position in percent, 100 up and 0 down, or
-0xFF while it does not know it (no run time, or no full run since power-up).
-Home Assistant uses the same scale: 100 fully open, 0 fully closed.
+A jalousie channel uses two object addresses. The base address (stored as
+objadr) takes D0_SET with a percent for absolute travel. Auf, Ab and Stopp
+use D0_SET on the next address (objadr + 1) with 3 = up, 1 = down, 0 = stop.
+
+Sending stop as D0_SET 0 to the base address means "drive to 0%" and is the
+wrong command: the motor only pauses briefly, then continues to the end.
+
+The actor answers a status request on the base address with its position in
+percent, 100 up and 0 down, or 0xFF while it does not know it (no run time,
+or no full run since power-up). Home Assistant uses the same scale.
 """
 
 from __future__ import annotations
@@ -15,6 +21,11 @@ MOTION_DOWN = 1
 MOTION_UP = 3
 
 POSITION_UNKNOWN = 0xFF
+
+
+def cover_move_address(objadr: int) -> int:
+    """Object address for Auf / Ab / Stopp (base percent address + 1)."""
+    return objadr + 1
 
 
 def cover_position_from_status(status: int) -> int | None:
